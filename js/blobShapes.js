@@ -705,11 +705,13 @@
 
   // 줄기 + 잎 (상세에 들어갈 때만 만듦)
   const DEFAULT_LEAVES = [{ t: 0.47, yaw: 0, lift: 0.25, size: 1 }, { t: 0.6, yaw: Math.PI, lift: 0.25, size: 1 }];
-  function buildStem(settings) {
+  // stemTop: 줄기가 꽃송이에 붙는 높이 (없으면 STEM_TOP). 꽃받침 컵이 들어갈 자리가 없는 꽃은 더 아래로 내려옴 (stemTopFor)
+  //   내려온 만큼 줄기를 짧게 해서 줄기 끝 높이(stemBottom)는 그대로 → 화면 배치·바닥 그림자는 바뀌지 않음
+  function buildStem(settings, stemTop = STEM_TOP) {
     const P = Object.assign({}, DEFAULTS, settings);
-    const len = P.stemLength || STEM_LENGTH;
+    const len = (P.stemLength || STEM_LENGTH) - (STEM_TOP - stemTop);
     const stemPivot = new THREE.Group();     // 꽃송이 아래 붙는 점 = 휘청거리는 중심
-    stemPivot.position.set(0, STEM_TOP, 0);
+    stemPivot.position.set(0, stemTop, 0);
     // 줄기는 흔들리는 중심(꽃송이 아래 한 점)에서 정확히 시작 → 기울어도 윗끝이 옆으로 비켜 나가지 않음
     //   (예전엔 중심보다 0.15 위에서 시작해서, 흔들릴 때 꽃과 이어진 부분이 어긋나 보였음 — 2026-11-19)
     const curve = new THREE.CatmullRomCurve3([
@@ -720,6 +722,10 @@
     ]);
     const stemMat = new THREE.MeshPhysicalMaterial({ color: lin(P.stem), roughness: 0.5, clearcoat: 0.3 });
     stemPivot.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 32, 0.11, 12, false), stemMat));
+    // 줄기 바닥 마개: 관(Tube)은 양 끝이 뚫려 있어서, 꽃을 돌려 줄기 바닥을 보면 속이 텅 비어 보였음 → 같은 굵기의 공으로 둥글게 막음 (2026-11-29)
+    const stemEnd = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 10), stemMat);
+    stemEnd.position.copy(curve.getPoint(1));
+    stemPivot.add(stemEnd);
     // 꽃받침(초록 구슬): 흔들리는 중심에 둔 공. 공은 제자리에서 돌아도 모양이 같아서 볼 관절처럼 이음새를 늘 덮어 줌
     const calyxMat = new THREE.MeshPhysicalMaterial({ color: lin(P.stem).lerp(lin(P.leaf), 0.5), roughness: 0.5, clearcoat: 0.3 });
     stemPivot.add(new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 14), calyxMat));
@@ -738,6 +744,96 @@
     return stemPivot;
   }
 
+  // ---------- 꽃받침 (꽃턱 컵 + 꽃받침 잎 5장) (2026-11-29) ----------
+  //   왜: 줄기는 모든 꽃에서 같은 높이(STEM_TOP)에 붙는데, 벌어진 꽃은 꽃잎 아랫면이 그보다 위에서 시작해서
+  //       아래에서 보면 꽃이 줄기 위에 붕 떠 보였음 (152송이 중 146송이)
+  //   어떻게: 그 꽃의 "아랫면 윤곽"(가운데에서 떨어진 거리마다 꽃잎이 가장 낮게 내려온 높이)을 재서
+  //          컵이 줄기 끝에서 꽃잎 아랫면까지 닿도록 꽃마다 높이·너비를 맞춰 깎음 (도자기 물레처럼 단면을 한 바퀴 돌림)
+  //   컵 윗면은 가운데가 오목 → 위에서 보면 꽃잎에 가려 초록이 솟아 보이지 않음
+  //   꽃받침 잎 5장은 컵 가장자리에서 꽃잎 아랫면을 따라 바깥으로 뻗어 틈을 한 번 더 가림
+  const RECEPT = {
+    RIM_R: 0.3,        // 컵 가장자리가 닿는 곳 (가운데에서 떨어진 거리)
+    TUCK: -0.015,      // 컵 가장자리 높이 = 꽃잎 아랫면 + TUCK (0.05로 꽃잎 속에 넣었더니 앞에서 꽃잎 겹 사이로 초록이 비쳐서 → 아랫면 바로 밑에 붙임)
+    SEPALS: 5,         // 꽃받침 잎 수
+    SEPAL_LEN: 0.34,   // 꽃받침 잎 길이
+    SEPAL_W: 0.075,    // 꽃받침 잎 폭(반)
+    MAX_H: 0.26,       // 컵의 최대 높이. 틈이 이보다 큰 꽃(데저트 피스 등)은 줄기 붙는 곳을 위로 올려 컵이 길쭉한 목처럼 보이지 않게
+    MIN_H: 0.16        // 컵의 최소 높이. 줄기가 꽃잎 속에 묻혀 이만큼 자리가 없는 꽃은 줄기 붙는 곳을 아래로 내려 자리를 만듦 (stemTopFor)
+  };
+  function undersideAt(base, r, band) {      // 가운데에서 r만큼 떨어진 고리(±band)에서 꽃잎이 가장 낮게 내려온 높이
+    let low = Infinity;
+    for (let i = 0; i < base.length; i += 3) {
+      const d = Math.hypot(base[i], base[i + 2]);
+      if (Math.abs(d - r) < band && base[i + 1] < low) low = base[i + 1];
+    }
+    return low;
+  }
+  // 줄기가 붙는 높이 (꽃마다): 보통은 STEM_TOP(-0.5). 그런데 꽃잎이 동그랗게 아래까지 감싸는 꽃(에버골드 등)은
+  //   꽃잎 아랫면이 그보다 낮아서 컵이 들어갈 자리가 없음 → 꽃잎 아랫면에서 컵 높이(MIN_H)만큼 아래로 내림
+  //   (2026-11-29 사용자: 묻힌 꽃도 실제로는 꽃받침이 있으니 줄기를 내려 같이 컵을 붙이자)
+  function stemTopFor(settings, base) {
+    const yRim = undersideAt(base, RECEPT.RIM_R, 0.06) + RECEPT.TUCK;
+    if (!isFinite(yRim)) return STEM_TOP;
+    // 컵 높이가 MIN_H ~ MAX_H 사이가 되도록 줄기 붙는 곳을 내리거나 올림 (보통 꽃은 STEM_TOP 그대로)
+    return Math.max(yRim - RECEPT.MAX_H, Math.min(STEM_TOP, yRim - RECEPT.MIN_H));
+  }
+  function buildReceptacle(settings, base, stemTop = STEM_TOP) {
+    const P = Object.assign({}, DEFAULTS, settings);
+    const y0 = stemTop;                                           // 줄기 끝 (초록 구슬 가운데)
+    const R = RECEPT.RIM_R;
+    const yRim = undersideAt(base, R, 0.06) + RECEPT.TUCK;        // 컵 가장자리 높이 = 그 꽃의 꽃잎 아랫면 바로 밑
+    const H = yRim - y0;
+    if (!isFinite(yRim) || H <= 0.01) return null;                // (stemTopFor를 쓰면 생기지 않음. 안전장치)
+    const group = new THREE.Group();
+    const green = lin(P.stem).lerp(lin(P.leaf), 0.5);
+    const mat = new THREE.MeshPhysicalMaterial({ color: green, roughness: 0.5, clearcoat: 0.3, side: THREE.DoubleSide });
+
+    // 컵(꽃턱): 단면 = 아래(줄기 굵기) → 통통하게 → 가장자리(R) → 윗면은 가운데로 오목하게 내려감
+    const pts = [
+      new THREE.Vector2(0.09, y0),
+      new THREE.Vector2(0.15, y0 + H * 0.25),
+      new THREE.Vector2(0.2, y0 + H * 0.55),
+      new THREE.Vector2(R * 0.88, y0 + H * 0.85),
+      new THREE.Vector2(R, yRim),
+      new THREE.Vector2(R * 0.6, yRim - 0.03),
+      new THREE.Vector2(0.001, yRim - 0.1)
+    ];
+    const cupGeo = new THREE.LatheGeometry(pts, 28);
+    // 컵 위쪽(가장자리·오목한 윗면)은 꽃 속 색으로 칠함: 꽃잎 사이 아주 작은 틈으로 컵이 비쳐도 꽃처럼 보이게
+    //   (꽃받침을 끄면 그 틈으로 하얀 배경이 점처럼 보였고, 초록 컵을 넣으니 초록 점으로 보였음. 2026-11-29)
+    const inner = lin(P.colors.center).lerp(lin(P.colors.outer), 0.4).multiplyScalar(0.85);
+    const cp = cupGeo.attributes.position, cupCols = new Float32Array(cp.count * 3), tmpC = new THREE.Color();
+    for (let i = 0; i < cp.count; i++) {
+      const t = smooth(yRim - 0.09, yRim - 0.02, cp.getY(i));        // 0 = 아래(초록) … 1 = 가장자리 근처(꽃 속 색)
+      tmpC.copy(green).lerp(inner, t);
+      cupCols[i * 3] = tmpC.r; cupCols[i * 3 + 1] = tmpC.g; cupCols[i * 3 + 2] = tmpC.b;
+    }
+    cupGeo.setAttribute('color', new THREE.BufferAttribute(cupCols, 3));
+    const cupMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.5, clearcoat: 0.3, side: THREE.DoubleSide });
+    group.add(new THREE.Mesh(cupGeo, cupMat));
+
+    // 꽃받침 잎: 컵 가장자리에서 바깥으로, 꽃잎 아랫면을 따라 살짝 아래로 뻗음. 끝이 뾰족한 납작한 잎
+    const L = RECEPT.SEPAL_LEN, W = RECEPT.SEPAL_W;
+    const shape = new THREE.Shape();                               // 잎 모양 (평면): 밑동은 넓고 끝은 뾰족
+    shape.moveTo(0, -W * 0.8);
+    shape.quadraticCurveTo(L * 0.45, -W * 1.2, L, 0);
+    shape.quadraticCurveTo(L * 0.45, W * 1.2, 0, W * 0.8);
+    shape.lineTo(0, -W * 0.8);
+    const sepalGeo = new THREE.ShapeGeometry(shape, 8);
+    sepalGeo.rotateX(-Math.PI / 2);                                // 눕혀서 바깥(+x)으로 뻗게
+    for (let k = 0; k < RECEPT.SEPALS; k++) {
+      const yaw = (k / RECEPT.SEPALS) * Math.PI * 2 + 0.3;
+      const tipR = R + L * 0.95;
+      const yTip = Math.min(undersideAt(base, tipR, 0.06) - 0.06, yRim);   // 끝은 꽃잎 아랫면 아래 (꽃잎을 받치듯. 0.035는 앞에서 꽃잎 틈으로 잎 끝이 점처럼 비쳐서 더 띄움)
+      const drop = isFinite(yTip) ? Math.atan2(yRim - 0.02 - yTip, L) : 0.35;
+      const sepal = new THREE.Mesh(sepalGeo, mat);
+      sepal.position.set(Math.cos(yaw) * R * 0.95, yRim - 0.02, -Math.sin(yaw) * R * 0.95);
+      sepal.rotation.set(0, yaw, -drop);                           // yaw: 둘레 어느 쪽, -drop: 바깥으로 갈수록 아래로
+      group.add(sepal);
+    }
+    return group;
+  }
+
   const liteCache = new Map();               // 같은 설정의 가벼운 꽃송이는 한 번만 만들어 함께 씀
   window.FlowerBlob = {
     head(settings = {}, quality = 'full') {
@@ -747,6 +843,8 @@
       return liteCache.get(key);
     },
     stem: buildStem,
+    receptacle: buildReceptacle,       // 꽃받침 (꽃마다 꽃잎 아랫면에 맞춤)
+    stemTop: stemTopFor,               // 줄기가 붙는 높이 (꽃마다, 꽃받침 자리를 만들어 줌)
     // 줄기 끝 높이 (꽃송이 반지름 1 기준) — 상세 화면에서 그림자를 줄기 끝 아래에 둘 때 씀
     stemBottom(settings = {}) { return STEM_TOP - (settings.stemLength || STEM_LENGTH); },
     // 모든 꽃송이가 함께 쓰는 재질 (꽃잎은 얇은 면이라 양쪽 다 그림)

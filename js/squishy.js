@@ -29,8 +29,17 @@
   // ----- 말랑함 -----
   const K = 170;           // 용수철 세기: 클수록 빨리 돌아옴
   const C = 8;             // 감쇠: 작을수록 더 출렁거림
-  const DENT_DEPTH = 0.42; // 최대로 들어가는 깊이 (반지름 1 기준)
-  const DENT_RADIUS = 0.55;// 눌림이 퍼지는 넓이
+  const DENT_DEPTH = 0.55; // 최대로 들어가는 깊이 (반지름 1 기준) (2026-11-29 꾹 누르기 강화: 0.42 → 0.55)
+  const DENT_RADIUS = 0.7; // 눌림이 퍼지는 넓이 (2026-11-29: 0.55 → 0.7)
+  const DENT_BULGE = 0.25; // 눌린 곳 말고 나머지가 부풀어 오르는 정도 (깊이의 몇 배, 2026-11-29: 0.12 → 0.25, 스트레스볼처럼 옆으로 삐져나오게)
+  // ----- 꾹 누르기 강화 (2026-11-29) -----
+  const TREMBLE_AMP = 0;          // 꽉 찰수록 꽃이 부르르 떠는 폭 (꽃 크기 대비). 0이면 안 떪 (2026-11-29: 0.035로 넣었다가 사용자 요청으로 끔)
+  const RING_COUNT = 12;          // 꽉 찬 순간 꽃 둘레에 고리로 맴도는 반짝이 수 ("다 모았다!" 신호, 2026-11-29)
+  const RING_RADIUS = 1.15;       //   고리 반지름 (꽃 크기 대비)
+  const RING_SPEED = 2.2;         //   고리가 도는 빠르기
+  const FULL_PUFF = 0;            // 꽉 찬 순간(1초) "다 모았다!" 신호로 꽃이 살짝 늘어났다 돌아오는 힘 (2026-11-29: 0.9로 넣었다가 사용자 요청으로 끔, 빛 반짝만 남김)
+  const RELEASE_POP_BASE = 2.2;   // 놓는 순간 몸 전체가 "통" 튀는 힘 (톡일 때)
+  const RELEASE_POP_FULL = 1.3;   //   + 꽉 채워 눌렀을 때 더해지는 힘 (최대 3.5)
   // ----- 더미 물리 -----
   const GRAVITY = 18;      // 떨어지는 힘
   const BOUNCE = 0.35;     // 부딪힐 때 튕기는 정도 (0~1)
@@ -54,6 +63,9 @@
   const POP_JUMP_MIN = 2.8;                 // 가장 먼(8번째) 꽃이 튀는 높이
   const POP_SIDE = 2.4;                     // 좌우로 흩어지는 속도 (최대)
   const THROW_SPEED = 900;                 // 놓기 직전 손이 이보다 빠르면(px/초) '던졌다'로 봄 — 단계별 안내 문구용
+  const PRESS_HINT_CHARGE = 0.5;          // 상세: 이만큼(0~1, 1 = 1초) 모으고 떼야 '꾹 눌러 봤다'로 셈 (0.5 = 0.5초, 빛이 절반쯤 차서 '팡'이 보임)
+  const IDLE_TURN = 0.1;                   // 상세: 가만히 있을 때 줄기축으로 도는 빠르기 (1초에 라디안, 2026-11-18 사용자 결정값)
+  const IDLE_SPIN_MIN = 0.002;             // 상세: 손으로 돌린 관성이 이보다 작아지면(한 프레임에 라디안) 가만히 돌기로 넘어감
   const CORK_HOP_SECONDS = 3.2;             // 코르크 손짓 한 바퀴 시간 (🤓 버튼과 같은 박자)
   const MAX_RADIUS = 1.15; // 공이 적을 때 너무 커지지 않게
   // ----- 조작 -----
@@ -66,7 +78,8 @@
   const SWAY_MAX = 1.15;             // 아무리 연타해도 이 이상은 안 휨 (1.15 × 1.1 ≈ 72°) → 꽃송이·화면 밖으로 넘어가지 않게
   const ANNOY_STEP = 0.35;           // 연타 한 번에 쌓이는 "짜증" (0~1). 쌓일수록 다음 휘청이 세짐
   const ANNOY_FADE = 0.6;            // 1초에 줄어드는 짜증 (가만두면 1.5초쯤 지나 원래대로)
-  const UPRIGHT = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.62, 0, -0.08)); // 상세: 꽃 얼굴이 살짝 보이게 선 자세
+  // 상세: 꽃 얼굴이 보이게 선 자세. x축 기울기 = 화면 쪽으로 숙이는 정도 (2026-11-29: 0.62(약 36°) → 0.88(약 50°), 처음 들어왔을 때 꽃 정면이 더 잘 보이게. 90°면 완전히 누움)
+  const UPRIGHT = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.88, 0, -0.08));
   const FACE = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2 - 0.25, 0, 0)); // 목록: 꽃 얼굴이 화면을 향함
   const SHOW_LIST_LABELS = false; // 목록에서 이름표 보이기 (지금은 숨김)
 
@@ -81,7 +94,8 @@
 
   window.createSquishyScene = function (container, items, { onOpen, onAction } = {}) {
     // onAction(이름): 사용자가 무언가를 처음/다시 해 봤을 때 바깥(페이지)에 알림 → 단계별 안내 문구가 다음으로 넘어감 (2026-11-26)
-    //   'roll' 꽃을 끌어 굴림 · 'throw' 꽃을 휙 던짐 · 'corkOpen' 코르크 뽑음 · 'flowerOut' 꽃이 병 밖으로 나감 · 'corkClose' 코르크 다시 꽂음
+    //   밭: 'roll' 꽃을 끌어 굴림 · 'throw' 꽃을 휙 던짐 · 'corkOpen' 코르크 뽑음 · 'flowerOut' 꽃이 병 밖으로 나감 · 'corkClose' 코르크 다시 꽂음
+    //   상세: 'press' 꽃송이를 충분히 꾹 눌렀다 뗌 · 'stem' 줄기·잎을 건드림
     const tell = name => { if (onAction) onAction(name); };
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     // 캔버스 바탕을 페이지 바탕색으로 꽉 칠함 (투명 X). 투명하면 휴대폰(아이폰 사파리)에서 빛무리·향기처럼 아주 옅게 사라지는 부분에
@@ -196,7 +210,7 @@
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: sparkTex, transparent: true, depthWrite: false }));
       sp.visible = false; sp.renderOrder = 3;
       scene.add(sp);
-      sparks.push({ sp, age: 0, life: 0, vel: new THREE.Vector3(), orbit: null, r0: 0, a0: 0, w: 0, rib: null, back: 0, size: 1, turn: 0 });
+      sparks.push({ sp, age: 0, life: 0, vel: new THREE.Vector3(), orbit: null, ring: null, r0: 0, a0: 0, w: 0, rib: null, back: 0, size: 1, turn: 0 });   // ring = 꽉 찬 뒤 둘레를 도는 반짝이면 그 꽃
     }
 
     // (3) 빛: 꽃 뒤에서 차오르는 동그란 빛무리 (가운데가 진하고 바깥으로 옅어지는 그림)
@@ -218,7 +232,7 @@
       const d = Math.hypot(x, y);
       return d >= 1 ? 0 : Math.pow(1 - d, 1.6);
     });
-    const glow = { sp: new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false })), level: 0, burst: 0, blob: null };
+    const glow = { sp: new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false })), level: 0, burst: 0, flash: 0, blob: null };   // flash = 꽉 찬 순간 반짝 (1 → 0)
     glow.sp.visible = false; glow.sp.renderOrder = 1;
     scene.add(glow.sp);
 
@@ -232,7 +246,7 @@
     function useSpark(b, size, life) {         // 반짝이 하나 꺼내서 기본값 채우기
       const p = sparks[nextSpark++ % sparks.length];
       p.sp.material.color.copy(toneOf(b).spark).convertSRGBToLinear();
-      p.orbit = null; p.rib = null; p.size = size; p.turn = (Math.random() - 0.5) * 4;
+      p.orbit = null; p.ring = null; p.rib = null; p.size = size; p.turn = (Math.random() - 0.5) * 4;
       p.age = 0; p.life = life; p.sp.visible = true;
       return p;
     }
@@ -249,15 +263,16 @@
       const scent = scentOf(b), charge = b.charge || 0;
       // 모은 정도(charge 0~1)에 따른 세기. 꾹(1초 꽉) = 1 그대로, 톡 = 아주 조금 (2026-11-18: 톡 0.35 → 약 0.2로 줄여 차이를 키움)
       const amount = 0.15 + 0.85 * charge;
-      const count = Math.max(1, Math.round((4 + 6 * scent) * (0.25 + 0.75 * charge)));   // 리본: 꾹이면 4~10줄기, 톡이면 1~3줄기
+      // 리본: 톡이면 1~3줄기, 꾹이면 4~10줄기 + 꽉 채웠을수록 보너스 최대 4줄기 (2026-11-29: 최대 10 → 14)
+      const count = Math.max(1, Math.round((4 + 6 * scent) * (0.25 + 0.75 * charge) + 4 * charge * charge));
       spawnRibbons(b, count, amount, false);
       const s = b.curScale, c = b.mesh.position;
-      const n = Math.round((16 + 30 * scent) * amount);        // 리본과 따로 사방으로 톡톡 흩어지는 반짝이 (최대 46개)
+      const n = Math.round((16 + 40 * scent) * amount);        // 리본과 따로 사방으로 톡톡 흩어지는 반짝이 (최대 56개, 2026-11-29: 46 → 56)
       for (let k = 0; k < n; k++) {
         const p = useSpark(b, s * (0.12 + Math.random() * 0.12), 0.8 + Math.random() * 0.7);
         const a = Math.random() * Math.PI * 2;                           // 꽃 중심에서 사방으로 고르게
         p.sp.position.set(c.x + Math.cos(a) * s * 0.4, c.y + Math.sin(a) * s * 0.4, c.z + s * 0.4);
-        p.vel.set(Math.cos(a), Math.sin(a), 0).multiplyScalar(s * (1.6 + Math.random() * 1.8));
+        p.vel.set(Math.cos(a), Math.sin(a), 0).multiplyScalar(s * (1.6 + Math.random() * 1.8) * (1 + 0.4 * charge));   // 꽉 채울수록 더 멀리
       }
       if (glow.blob === b) { glow.level = Math.max(glow.level, 0.15 + 0.85 * charge); glow.burst = 0.001; }   // 빛: 모은 만큼 "팡" 커지며 사라짐
       b.charge = 0;
@@ -280,7 +295,8 @@
         R.phase = Math.random() * 6.28;
         R.flow = (Math.random() - 0.5) * 0.8;
         const sideways = 0.8 + 0.2 * Math.abs(Math.cos(dir));     // 옆으로 가는 리본만 살짝 짧게 (화면 밖으로 덜 나가게). 위·아래는 같은 길이
-        R.height = s * (0.8 + 0.7 * scent) * (0.6 + 0.4 * amount) * (faint ? 1 : sideways * (0.85 + Math.random() * 0.3));
+        // 길이: 꽉 채울수록 더 길게 (2026-11-29: amount 배율 0.4 → 0.7)
+        R.height = s * (0.8 + 0.7 * scent) * (0.6 + 0.7 * amount) * (faint ? 1 : sideways * (0.85 + Math.random() * 0.3));
         R.width = s * (faint ? 0.02 : 0.03);
         R.alpha = faint ? 0.5 : 0.95;
         R.size = s;
@@ -303,7 +319,20 @@
       // 꾹 누르고 있는 동안: charge가 차오르고, 반짝이가 꽃 쪽으로 모여듦
       if (mode === 'detail' && active && active.mode === 'tap' && active.part === 'head' && active.blob) {
         const b = active.blob, s = b.curScale;
-        b.charge = Math.min(1, (b.charge || 0) + dt / SCENT.CHARGE_TIME);
+        const before = b.charge || 0;
+        b.charge = Math.min(1, before + dt / SCENT.CHARGE_TIME);
+        if (before < 1 && b.charge >= 1) {                     // 꽉 찬 순간: "다 모았다! 이제 떼!" 신호 (2026-11-29)
+          b.wobbleV -= FULL_PUFF;                              //   꽃이 살짝 위로 늘어났다 돌아오고 (지금은 0 = 끔)
+          glow.flash = 1;                                      //   빛이 한 번 "반짝"
+          // 반짝이 고리: 빨려 들던 반짝이 대신, 꽃 둘레에 고리로 자리 잡고 뗄 때까지 빙글빙글 돎
+          for (let k = 0; k < RING_COUNT; k++) {
+            const p = useSpark(b, s * (0.14 + Math.random() * 0.06), 999);   // 수명 = 뗄 때까지 (아래 '반짝이 움직이기'에서 처리)
+            p.ring = b;
+            p.a0 = (k / RING_COUNT) * Math.PI * 2;             // 한 바퀴를 고르게 나눈 자리
+            p.w = b.swirl * RING_SPEED;                        // 모으던 소용돌이와 같은 방향으로 돎
+            p.turn = 2;
+          }
+        }
         b.gatherT = (b.gatherT || 0) - dt;
         while (b.charge < 1 && b.gatherT <= 0) {                // (한 프레임에 여러 개가 나올 수도 있어서 while)
           // 나오는 간격: 향기가 셀수록, 그리고 오래 누를수록(charge↑) 짧아짐 → 점점 많이 빨려 듦
@@ -369,6 +398,25 @@
         if (!p.sp.visible) return;
         p.age += dt;
         if (p.age >= p.life) { p.sp.visible = false; return; }
+        if (p.ring) {                                                    // 고리 반짝이: 꽉 찬 뒤 꽃 둘레를 빙글빙글
+          const b = p.ring, s = b.curScale;
+          const stillHolding = active && active.blob === b && active.mode === 'tap' && active.part === 'head';
+          const a = p.a0 + p.w * p.age;
+          if (stillHolding) {
+            const c = b.mesh.position, r = s * RING_RADIUS;
+            p.sp.position.set(c.x + Math.cos(a) * r, c.y + Math.sin(a) * r * 0.85, c.z + s * 0.4);
+            const grow = Math.min(1, p.age / 0.25);                      // 0.25초 동안 톡 나타남
+            const twinkle = 0.8 + 0.2 * Math.sin(t * 10 + p.a0 * 3);
+            p.sp.scale.setScalar(p.size * (0.4 + 0.8 * grow) * twinkle);
+            p.sp.material.opacity = grow;
+            p.sp.material.rotation += p.turn * dt;
+            return;
+          }
+          // 손을 뗐으면: 고리가 바깥으로 "팡" 흩어지며 사라짐 (아래 '흩어지는 반짝이'로 바꿈)
+          p.ring = null;
+          p.vel.set(Math.cos(a), Math.sin(a) * 0.85, 0).multiplyScalar(s * 2.8);
+          p.life = 1.2; p.age = 0.6;                                     // 반짝(pop)이 가장 큰 때부터 줄어들며 사라지게
+        }
         const u = p.age / p.life;
         if (p.rib) {                                                     // 리본 반짝이: 리본 앞쪽 끝을 따라 흐름
           if (!p.rib.mesh.visible || p.rib.age < 0) { p.sp.material.opacity = 0; return; }
@@ -395,9 +443,11 @@
           if (glow.burst >= 1.4) { glow.burst = 0; glow.level = 0; glow.blob = null; }
         } else if (!holding) glow.level = Math.max(0, glow.level - dt * 3);  // 돌리기로 바뀌는 등: 스르르 꺼짐
         const lv = glow.level, bu = glow.burst;
+        glow.flash = Math.max(0, glow.flash - dt * 3);                  // 꽉 찬 순간 반짝: 0.3초 동안 사그라듦
         const pulse = 1 + 0.06 * Math.sin(t * (8 + 10 * lv));          // 차오를수록 빨리 두근두근
-        const size = bu > 0 ? s * (1.6 + 1.8 * lv) * (1 + 1.2 * Math.min(1, bu)) : s * (1.2 + 1.8 * lv) * pulse;
-        const op = bu > 0 ? 0.55 * lv * Math.max(0, 1 - bu) : 0.5 * lv;
+        // 놓을 때 "팡": 더 크고 밝게 (2026-11-29: 크기 1.6+1.8·lv → 1.8+2.4·lv, 커지는 정도 1.2 → 1.6, 밝기 0.55 → 0.75)
+        const size = bu > 0 ? s * (1.8 + 2.4 * lv) * (1 + 1.6 * Math.min(1, bu)) : s * (1.2 + 1.8 * lv) * pulse * (1 + 0.35 * glow.flash);
+        const op = bu > 0 ? 0.75 * lv * Math.max(0, 1 - bu) : Math.min(0.85, 0.5 * lv + 0.3 * glow.flash);
         glow.sp.visible = op > 0.005;
         glow.sp.material.color.copy(toneOf(gb).line).convertSRGBToLinear();
         glow.sp.material.opacity = op;
@@ -613,9 +663,13 @@
       b.head.geometry = f.geo;
       b.base = f.base; b.dirs = f.dirs;
       b.d = new Float32Array(f.count); b.v = new Float32Array(f.count);
-      b.stemPivot = window.FlowerBlob.stem(b.item.blob || {});
+      const stemTop = window.FlowerBlob.stemTop(b.item.blob || {}, f.base);   // 줄기 붙는 높이 (꽃받침 컵 자리에 맞춰 꽃마다)
+      b.stemPivot = window.FlowerBlob.stem(b.item.blob || {}, stemTop);
       b.stemPivot.scale.setScalar(0.0001); b.stemPivot.visible = false;
       b.mesh.add(b.stemPivot);
+      // 꽃받침(꽃턱 컵 + 꽃받침 잎 5장): 줄기가 아니라 꽃송이 쪽에 붙임 → 줄기가 휘청여도 꽃과 같이 움직임 (2026-11-29, 모든 장미)
+      b.receptacle = window.FlowerBlob.receptacle(b.item.blob || {}, f.base, stemTop);
+      if (b.receptacle) { b.receptacle.scale.setScalar(0.0001); b.receptacle.visible = false; b.mesh.add(b.receptacle); }
       b.stemGrow = 0; b.sway.set(0, 0); b.swayV.set(0, 0);
       b.full = true;
     }
@@ -625,6 +679,7 @@
       b.head.geometry = b.liteGeo;
       b.stemPivot.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
       b.mesh.remove(b.stemPivot);
+      if (b.receptacle) { b.receptacle.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); b.mesh.remove(b.receptacle); b.receptacle = null; }
       b.stemPivot = null; b.base = b.dirs = b.d = b.v = null;
       b.press = b.pressTarget = 0; b.awake = false;
       b.full = false;
@@ -681,7 +736,8 @@
         target.pos.set(0, (h / 2 - headPx) * view.wpp, 0);
         target.scale = radiusPx * view.wpp;
       }
-      fitArea(detailFull, HEADER_PX + 20, h - BUTTON_ZONE_PX, 0.3);
+      // 꽃 반지름은 화면 폭의 최대 36%까지 (2026-11-29: 30% → 36%, 폰에서 폭 제한에 걸려 위아래가 비어 보여서 → 꽃+줄기를 통째로 키움)
+      fitArea(detailFull, HEADER_PX + 20, h - BUTTON_ZONE_PX, 0.36);
       fitArea(detailSplit, HEADER_PX, h * DETAIL_SPLIT, 0.22);
 
       applyTargets(false);
@@ -872,6 +928,7 @@
           hit.blob.awake = true;
           scentPress(hit.blob);
         } else {                                   // 줄기·잎: 누른 쪽 반대로 휘청
+          tell('stem');                            // 줄기를 건드려 봄 — 상세 안내 문구용
           const b = hit.blob, side = Math.sign(pWorld.x - b.cur.x) || 1;
           // 연타: 흔들리는 중에 또 치면 "짜증"이 쌓여 힘이 최대 2.5배까지 커짐
           b.annoy = Math.min(1, (b.annoy || 0) + ANNOY_STEP);
@@ -1035,8 +1092,11 @@
         if (active.mode === 'tap' && b && e.type === 'pointerup') onOpen && onOpen(blobs.indexOf(b));
       } else if (active.mode === 'tap') {
         b.pressTarget = 0;
-        b.wobbleV += 2.2 * b.press; // 놓는 순간 몸 전체가 '통' 하고 튐
-        if (active.part === 'head') scentRelease(b);                      // 놓는 순간 모은 만큼 향기가 피어오름
+        b.wobbleV += (RELEASE_POP_BASE + RELEASE_POP_FULL * (b.charge || 0)) * b.press; // 놓는 순간 몸 전체가 '통' 하고 튐 (꽉 채울수록 크게 '퐁')
+        if (active.part === 'head') {
+          if ((b.charge || 0) >= PRESS_HINT_CHARGE) tell('press');        // 충분히 꾹 눌렀다 뗌 (톡은 안 셈) — 상세 안내 문구용
+          scentRelease(b);                                                // 놓는 순간 모은 만큼 향기가 피어오름
+        }
       }
       active = null;
       canvas.style.cursor = 'default';
@@ -1058,6 +1118,7 @@
 
     const qTmp = new THREE.Quaternion();
     const axisX = new THREE.Vector3(1, 0, 0), axisY = new THREE.Vector3(0, 1, 0), axisZ = new THREE.Vector3(0, 0, 1);
+    const qIdle = new THREE.Quaternion();                 // 가만히 돌기에 쓰는 작은 회전
     function rotateBy(b, ax, ay) {
       qTmp.setFromAxisAngle(axisY, ax); b.mesh.quaternion.premultiply(qTmp);
       qTmp.setFromAxisAngle(axisX, ay); b.mesh.quaternion.premultiply(qTmp);
@@ -1329,6 +1390,10 @@
           b.stemGrow += (growTo - b.stemGrow) * (1 - Math.exp(-dt * (growTo ? 4 : 10)));
           b.stemPivot.visible = b.stemGrow > 0.01;
           b.stemPivot.scale.set(Math.max(0.0001, Math.min(1, b.stemGrow * 1.3)), Math.max(0.0001, b.stemGrow), Math.max(0.0001, Math.min(1, b.stemGrow * 1.3)));
+          if (b.receptacle) {                                   // 꽃받침도 줄기와 함께 나타남/사라짐
+            b.receptacle.visible = b.stemGrow > 0.01;
+            b.receptacle.scale.setScalar(Math.max(0.0001, Math.min(1, b.stemGrow * 1.3)));
+          }
           // 줄기 휘청임 (용수철)
           b.swayV.x += (-SWAY_K * b.sway.x - SWAY_C * b.swayV.x) * dt;
           b.swayV.y += (-SWAY_K * b.sway.y - SWAY_C * b.swayV.y) * dt;
@@ -1356,9 +1421,18 @@
           if (b.settle) {                          // 상세에 막 들어옴: 굴러다니던 꽃이 똑바로 섬
             b.mesh.quaternion.slerp(UPRIGHT, 1 - Math.exp(-dt * 5));
             if (b.mesh.quaternion.angleTo(UPRIGHT) < 0.01) b.settle = false;
+          } else if (b.spin.lengthSq() > IDLE_SPIN_MIN * IDLE_SPIN_MIN) {
+            // 손으로 돌리고 놓은 뒤 관성: 자유롭게 (뒤집히기도 함). 1초 뒤 5% 남음
+            rotateBy(b, b.spin.x, b.spin.y);
+            b.spin.multiplyScalar(Math.pow(0.05, dt));
           } else {
-            rotateBy(b, b.spin.x + dt * 0.1, b.spin.y);    // 가만히 있을 때 저절로 도는 빠르기 (처음 0.15 → 0.1, 2026-11-18 사용자 결정)
-            b.spin.multiplyScalar(Math.pow(0.05, dt));      // 돌리고 놓은 뒤 관성: 1초 뒤 5% 남음 (처음 4%)
+            // 가만히 있을 때 저절로 돌기 (2026-11-29 바꿈)
+            //   전: 화면 세로축으로 돎 → 앞으로 숙인 꽃이 반 바퀴쯤에서 뒤로 젖혀져 밑면이 보임
+            //   후: 꽃 자기 줄기축으로 돎 → 처음 자세(50° 숙임)면 얼굴은 늘 이쪽, 꽃잎만 턴테이블처럼 빙글
+            //       손으로 돌리거나 뒤집어 놓았으면 그 자세 그대로 자기 줄기축으로 돎 (원래 자세로 돌아오지 않음, 사용자 결정)
+            qIdle.setFromAxisAngle(axisY, dt * IDLE_TURN);
+            b.mesh.quaternion.multiply(qIdle);               // 뒤에 곱함 = 꽃 자신의 축(줄기 방향)으로 돌림
+            b.spin.set(0, 0);
           }
         }
         // 전체 출렁임 (용수철)
@@ -1367,7 +1441,11 @@
 
         const s = b.curScale;
         const bob = mode === 'detail' ? Math.sin(t * 1.4 + b.phase) * 0.05 * s : 0; // 상세에서만 둥실
-        b.mesh.position.set(b.cur.x, b.cur.y + bob, b.cur.z);
+        // 꾹 누르고 있는 동안: 모은 만큼(charge²) 부르르 떨림 → "곧 터질 것 같다" (2026-11-29)
+        const holdingHead = mode === 'detail' && active && active.blob === b && active.mode === 'tap' && active.part === 'head';
+        const tremble = holdingHead ? (b.charge || 0) ** 2 * TREMBLE_AMP * s : 0;
+        const shakeX = Math.sin(t * 55) * tremble, shakeY = Math.cos(t * 47) * tremble * 0.6;   // 빠르게, 가로·세로 박자를 달리 해서 덜덜
+        b.mesh.position.set(b.cur.x + shakeX, b.cur.y + bob + shakeY, b.cur.z);
         b.mesh.scale.set(s * b.wobble, s * (2 - b.wobble), s * b.wobble); // 납작해지면 옆으로 퍼짐
         const shadowY = (b.stemPivot && b.stemGrow > 0.5) ? window.FlowerBlob.stemBottom(b.item.blob || {}) * 0.95 : -1.05; // 줄기가 있으면 그 장미의 줄기 끝 아래
         b.shadow.position.set(b.cur.x, b.cur.y + shadowY * s, -0.9 * s);
@@ -1393,7 +1471,7 @@
         const dist2 = (dirs[k * 3] - p.x) ** 2 + (dirs[k * 3 + 1] - p.y) ** 2 + (dirs[k * 3 + 2] - p.z) ** 2;
         const fall = Math.exp(-dist2 / (DENT_RADIUS * DENT_RADIUS));
         // 눌린 곳은 들어가고, 나머지는 살짝 부풀어 오름 (부피가 보존되는 느낌)
-        const target = -depth * fall + depth * 0.12 * (1 - fall);
+        const target = -depth * fall + depth * DENT_BULGE * (1 - fall);
         v[k] += (K * (target - d[k]) - C * v[k]) * dt;
         d[k] += v[k] * dt;
         energy += Math.abs(v[k]) + Math.abs(target - d[k]);
