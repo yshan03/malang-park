@@ -33,16 +33,22 @@
   h1 { margin: 29px 0 1px; font: 700 clamp(35px, 9vw, 50px)/1.08 Gaegu, system-ui, sans-serif; letter-spacing: -.07em; }
   p { margin: 0; }
   .back {
-    position: absolute; left: 12px; top: 0; display: inline-grid; place-content: center;
+    /* top 10px: 머리 줄 높이를 정함. 가운데 = 10 + 44 ÷ 2 = 32px, TMI 버튼도 이 줄에 맞춤 */
+    position: absolute; left: 12px; top: 10px; display: inline-grid; place-content: center;
     min-width: 44px; min-height: 44px; color: inherit; text-decoration: none;
     border-radius: 50%; background: #f7f8ed9c;
   }
   .tmi {
-    position: absolute; top: 0; right: 12px; display: grid; place-items: center;
-    width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px;
+    /* 2026-11-29: 버튼 칸 = 공책이 보이는 크기(36×30px). 그림의 투명한 여백은 viewBox로 잘라 냄.
+       top 17px: 뒤로가기 동그라미의 가운데(10 + 44 ÷ 2 = 32px)에 맞추려고 32 - 30 ÷ 2 = 17px */
+    position: absolute; top: 17px; right: 12px; display: grid; place-items: center;
+    width: 36px; height: 30px; padding: 0; border: 0; border-radius: 4px;
     background: transparent; cursor: pointer;
   }
-  .tmi svg { width: 35px; height: 35px; }
+  .tmi svg { width: 100%; height: 100%; }
+  /* 보이지 않는 누르는 영역: 손가락으로 누르기 쉽게 사방으로 넓혀 44×44px 이상이 되게 함.
+     화면에는 아무것도 그리지 않음 */
+  .tmi::before { content: ""; position: absolute; inset: -7px -4px; }
   .tree-notes {
     width: min(calc(100% - 32px), 375px); max-height: calc(100svh - 48px);
     border: 0; border-radius: 20px; padding: 22px; color: #294838;
@@ -92,8 +98,8 @@
 <body>
 <main class="scene">
   <svg class="landscape" viewBox="0 0 390 844" preserveAspectRatio="none" aria-hidden="true">
-    <path fill="#f6f7e8" opacity=".66" transform="translate(0 -38)" d="M37 226c-11-6-5-17 9-16 3-13 23-18 34-7 14-4 28 4 22 14 15 0 20 7 13 11-9 6-68 5-78-2Z"/>
-    <path fill="#f6f7e8" opacity=".48" transform="translate(0 -22)" d="M284 173c-12-4-11-14 4-15 4-12 23-13 29-2 12-1 20 4 18 11-4 8-41 10-51 6Z"/>
+    <path fill="#f6f7e8" opacity=".66" transform="translate(6 -77)" d="M37 226c-11-6-5-17 9-16 3-13 23-18 34-7 14-4 28 4 22 14 15 0 20 7 13 11-9 6-68 5-78-2Z"/>
+    <path fill="#f6f7e8" opacity=".48" transform="translate(17 -44)" d="M284 173c-12-4-11-14 4-15 4-12 23-13 29-2 12-1 20 4 18 11-4 8-41 10-51 6Z"/>
     <defs>
       <linearGradient id="hill-meadow" x1="0" y1="0" x2=".22" y2="1">
         <stop stop-color="#a5bf78"/>
@@ -163,7 +169,8 @@
     </a>
     <button class="tmi" id="tree-tmi" type="button" aria-label="나홀로나무 TMI 보기"
       aria-haspopup="dialog" aria-controls="tree-notes">
-      <svg viewBox="0 0 32 32" aria-hidden="true">
+      <!-- viewBox를 공책 테두리(선 두께 포함)에 딱 맞게 잘라 투명한 여백을 없앰 -->
+      <svg viewBox="4.3 6.3 23.4 19.4" aria-hidden="true">
         <path d="M5 9q0-2 2-2h17q3 0 3 3v15H8q-3 0-3-3Z" fill="#f8edcd" stroke="#6c8666" stroke-width="1.3"/>
         <path d="M9 7v18" fill="none" stroke="#a2b28d" stroke-width="1.2"/>
         <path d="M16.5 19q-4 0-4-3.3 0-1.6 1.3-2.7.5-3.3 4.1-3.3 3.5 0 4.1 3.6 1.4 1.1 1.3 2.9-.2 2.8-4.2 2.8m-1.3.2v2.8"
@@ -197,7 +204,7 @@
   treeTmi.addEventListener('click', () => treeNotes.showModal());
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="js/lonetree-mic.js?v=hold-guidance"></script>
+<script src="js/lonetree-mic.js?v=adaptive-floor"></script>
 <script>
 function drawTree() {
   const lin = h => new THREE.Color(h).convertSRGBToLinear();

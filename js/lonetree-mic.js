@@ -3,6 +3,14 @@
   const SAMPLE_MS = 50;
   const CALIBRATION_MS = 2000;
   const WIND_MS = 250;
+  // ① 이 크기(dB)의 숨이면 바람 세기 최대. 주변 소음과 상관없이 고정 (2026-11-29)
+  const WIND_TOP_DB = -12;
+  const MIN_WIND_RANGE_DB = 10;   // 아주 시끄러운 곳에서도 세기 자가 너무 짧아지지 않게
+  // ② 바람이 부는 중에 섞여 든 다른 소리(옆 사람 목소리 등)를 바람으로 봐주는 시간
+  const MIX_GRACE_MS = 200;
+  // ④ 듣는 동안 소음을 다시 재는 구간(처음 2초 재기와 같은 길이)과, 기준을 내릴 만큼 조용해졌다고 보는 차이
+  const FLOOR_WINDOW_SAMPLES = CALIBRATION_MS / SAMPLE_MS;   // 2000 ÷ 50 = 최근 40번
+  const FLOOR_DROP_DB = 3;
 
   function signalFeatures(samples, spectrum, sampleRate) {
     const stride = Math.max(1, Math.round(sampleRate / 6000));
@@ -47,7 +55,21 @@
   function classify(state, features, now, elapsed) {
     const { level, lowShare, periodicity } = features;
     const loud = level > Math.max(state.floor + 9, -52);
-    if (loud && periodicity >= .68) state.lastVoice = now;
+    const windLike = loud && lowShare >= .46 && periodicity <= .53;   // 바람처럼 낮고 불규칙한 소리
+    const voiceLike = loud && periodicity >= .68;                     // 목소리처럼 떨림이 반복되는 소리
+    const blowing = state.windMs >= WIND_MS;                          // 이미 바람이 불고 있나
+
+    // ② 바람이 부는 중에 바람 아닌 소리가 섞여도 0.2초까지는 계속 바람으로 본다.
+    //    (전에는 한 번만 섞여도 바로 끊겨서, 옆에서 대화하면 바람이 툭툭 끊겼다)
+    //    0.2초 넘게 이어지면 이용자가 정말 말을 시작한 것으로 보고 아래 원래 판정으로 넘어간다.
+    if (blowing && loud && !windLike) {
+      state.mixedMs += elapsed;
+      if (state.mixedMs < MIX_GRACE_MS) return 'wind';
+    } else {
+      state.mixedMs = 0;
+    }
+
+    if (voiceLike) state.lastVoice = now;
     if (!loud) {
       state.windMs = 0;
       return 'quiet';
@@ -57,12 +79,42 @@
       return 'voice';
     }
     // 바람처럼 낮은 대역의 불규칙한 소리가 이어질 때만 바람으로 표시한다.
-    if (lowShare >= .46 && periodicity <= .53) {
+    if (windLike) {
       state.windMs += elapsed;
       return state.windMs >= WIND_MS ? 'wind' : 'waiting';
     }
     state.windMs = 0;
     return 'unclear';
+  }
+
+  // 소리 크기 목록에서 "시끄러운 편(상위 25%)" 값을 주변 소음으로 고른다.
+  // 처음 2초 재기와 ④ 다시 재기에 같은 방법을 쓴다.
+  function noiseFloorOf(levels) {
+    const sorted = [...levels].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length * .75)];
+  }
+
+  // ④ 듣는 동안에도 최근 2초 소리로 소음을 다시 재서, 3dB 넘게 조용해졌을 때만 기준을 내린다.
+  //    전: 처음 2초에 잰 소음을 끝까지 씀 → 시끄러울 때 재고 나서 조용해지면 바람이 약하거나 안 됨
+  //    올리지는 않는다: 이용자가 부는 소리까지 소음으로 잡혀 바람이 스스로 꺼지는 걸 막으려고.
+  //    기준을 내렸으면 true를 돌려준다.
+  function lowerFloorIfQuieter(state, level) {
+    state.recentLevels.push(level);
+    if (state.recentLevels.length > FLOOR_WINDOW_SAMPLES) state.recentLevels.shift();
+    if (state.recentLevels.length < FLOOR_WINDOW_SAMPLES) return false;   // 2초가 다 차야 잼
+    const recentFloor = noiseFloorOf(state.recentLevels);
+    if (recentFloor > state.floor - FLOOR_DROP_DB) return false;
+    state.floor = recentFloor;
+    return true;
+  }
+
+  // ① 바람 세기(0.08~1): 판정선에서 시작해 WIND_TOP_DB(-12dB)에서 최대.
+  //    전: 자의 길이가 24dB로 판정선에 붙어 다녀서, 시끄러운 곳에서는 최대가 -5dB(마이크 한계 근처)까지 올라갔다.
+  //    조용한 곳(판정선 -36dB 이하)에서는 전과 똑같다.
+  function windStrength(level, threshold) {
+    const range = Math.max(MIN_WIND_RANGE_DB, WIND_TOP_DB - threshold);
+    const intensity = Math.max(0, Math.min(1, (level - threshold) / range));
+    return .08 + .92 * intensity ** 1.65;
   }
 
   function playRustle(context, duration, strength = 1) {
@@ -156,6 +208,7 @@
       session.windRustle?.setStrength(0);
       Object.assign(session, {
         baseline: [], calibrationMs: 0, floor: null, windMs: 0, lastVoice: -Infinity,
+        mixedMs: 0, recentLevels: [],
       });
       onState('calibrating');
     }
@@ -178,19 +231,17 @@
         active.baseline.push(features.level);
         active.calibrationMs += elapsed;
         if (active.calibrationMs >= CALIBRATION_MS) {
-          active.baseline.sort((a, b) => a - b);
-          active.floor = active.baseline[Math.floor(active.baseline.length * .75)];
+          active.floor = noiseFloorOf(active.baseline);
           if (reuseCalibration) savedFloor = active.floor;
           onState('listening');
         }
       } else {
+        // ④ 주변이 조용해졌으면 기준을 내리고, 다시 누를 때도 내린 값을 쓴다.
+        if (lowerFloorIfQuieter(active, features.level) && reuseCalibration) savedFloor = active.floor;
         kind = classify(active, features, now, elapsed);
       }
       const threshold = active.floor === null ? null : Math.max(active.floor + 9, -52);
-      // 작은 숨이 판정선을 넘는 순간부터 강한 숨까지 폭을 넓혀 쓴다.
-      const range = Math.max(24, -12 - threshold);
-      const intensity = Math.max(0, Math.min(1, (features.level - threshold) / range));
-      const strength = kind === 'wind' ? .08 + .92 * intensity ** 1.65 : 0;
+      const strength = kind === 'wind' ? windStrength(features.level, threshold) : 0;
       if (windSound && strength > 0 && !active.windRustle) {
         active.windRustle = createWindRustle(active.context);
       }
@@ -297,7 +348,7 @@
         if (savedFloor === null) {
           calibrate();
         } else {
-          Object.assign(active, { floor: savedFloor, windMs: 0, lastVoice: -Infinity });
+          Object.assign(active, { floor: savedFloor, windMs: 0, lastVoice: -Infinity, mixedMs: 0, recentLevels: [] });
           onState('listening');
         }
         active.frame = requestAnimationFrame(time => sample(time, active));
@@ -316,6 +367,7 @@
       session.replyEndsAt = performance.now() + 1000 * duration;
       session.ignoreUntil = session.replyEndsAt + 180;
       session.windMs = 0;
+      session.mixedMs = 0;
       session.lastVoice = -Infinity;
       return 1000 * duration;
     }
