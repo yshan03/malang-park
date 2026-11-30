@@ -902,6 +902,7 @@
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     canvas.addEventListener('selectstart', e => e.preventDefault());
     canvas.addEventListener('pointerdown', e => {
+      if (detached) endDetached();                        // 빼앗긴 이전 누름이 남아 있으면 먼저 놓고 새로 시작
       try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 일부 환경에서 실패해도 진행 */ }
       const base = { startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, mode: 'tap', lastT: performance.now() };
       if (mode === 'list') {
@@ -1106,7 +1107,32 @@
       canvas.style.cursor = 'default';
     }
     canvas.addEventListener('pointerup', release);
-    canvas.addEventListener('pointercancel', release);
+    canvas.addEventListener('pointercancel', cancelled);
+
+    // ----- 터치를 빼앗겼을 때 (2026-11-30, 나홀로나무 마이크와 같은 처리 — 작업일지 11-27) -----
+    //   네이버 앱 등 일부 앱 속 브라우저는 꾹 누르는 중에 터치를 가져가며 'pointercancel'을 보낸다.
+    //   전: 이걸 손 뗌과 똑같이 처리 → 손을 안 뗐는데 꾹 누르기가 중간에 풀림
+    //   후: 상세에서 꽃을 꾹 누르는 중이면 무시하고 계속 누르는 중으로 둠 → 화면 어디서든 진짜 손 떼는 신호가 오면 그때 놓음
+    //       (손 떼는 신호가 끝내 안 오면 DETACHED_MAX_MS 뒤 저절로 놓음)
+    //   밭의 끌기·코르크, 상세의 돌리기는 그대로 놓음: 빼앗긴 뒤엔 손가락 움직임 신호가 안 와서 계속 잡고 있어도 의미가 없음
+    const DETACHED_MAX_MS = 4000;          // 장미는 1초면 꽉 차서 나홀로나무(8초)보다 짧게
+    let detached = false, detachedTimer = null;
+    function cancelled(e) {
+      const pressingFlower = active && !active.cork && mode !== 'list' && active.mode === 'tap';
+      if (!pressingFlower) { release(e); return; }
+      detached = true;
+      detachedTimer = setTimeout(endDetached, DETACHED_MAX_MS);
+      addEventListener('pointerup', endDetached, true);
+      addEventListener('touchend', endDetached, true);
+    }
+    function endDetached() {
+      if (!detached) return;
+      detached = false;
+      clearTimeout(detachedTimer);
+      removeEventListener('pointerup', endDetached, true);
+      removeEventListener('touchend', endDetached, true);
+      release({ type: 'pointerup' });      // 진짜 손 뗌처럼 놓음 ('퐁' + 향기)
+    }
 
     // 빈 곳을 쓸면: 손가락 근처 공들에 쓴 방향의 힘을 줌
     function stir(at, mvx, mvy) {
