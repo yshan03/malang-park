@@ -901,6 +901,15 @@
     // 길게 누를 때 브라우저 기본 동작(글자 선택, 메뉴) 막기
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     canvas.addEventListener('selectstart', e => e.preventDefault());
+    // 손가락이 닿는 순간 "이 터치는 페이지가 쓴다"고 알림 (2026-11-30)
+    //   네이버 앱은 꽃을 길게 누르면 자기 '길게 누르기' 동작으로 터치를 통째로 가져가고, 손 떼는 신호도 안 줌
+    //   → 터치 시작의 기본 동작을 막아 앱·브라우저가 끼어들지 못하게. 누르기·돌리기·끌기는 pointer 신호로 움직여서 영향 없음
+    //   (passive: false여야 막을 수 있음)
+    canvas.addEventListener('touchstart', e => {
+      e.preventDefault();
+      // 기본 동작을 막으면 찾기 칸을 누르고 있다가 꽃을 눌러도 키보드가 안 닫혀서 직접 닫음
+      if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    }, { passive: false });
     canvas.addEventListener('pointerdown', e => {
       if (detached) endDetached();                        // 빼앗긴 이전 누름이 남아 있으면 먼저 놓고 새로 시작
       try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 일부 환경에서 실패해도 진행 */ }
@@ -1113,7 +1122,9 @@
     //   네이버 앱 등 일부 앱 속 브라우저는 꾹 누르는 중에 터치를 가져가며 'pointercancel'을 보낸다.
     //   전: 이걸 손 뗌과 똑같이 처리 → 손을 안 뗐는데 꾹 누르기가 중간에 풀림
     //   후: 상세에서 꽃을 꾹 누르는 중이면 무시하고 계속 누르는 중으로 둠 → 화면 어디서든 진짜 손 떼는 신호가 오면 그때 놓음
-    //       (손 떼는 신호가 끝내 안 오면 DETACHED_MAX_MS 뒤 저절로 놓음)
+    //       (손 떼는 신호가 끝내 안 오면 향기가 꽉 차는 순간 놓음. 그래도 못 놓으면 DETACHED_MAX_MS 뒤)
+    //   2026-11-30 폰 확인: 네이버 앱은 길게 누른 그 터치의 손 떼는 신호를 아예 안 줌 → 4초를 기다리면 멈춘 것처럼 보여서
+    //       꽉 차는 순간(약 1초) 바로 놓게 함. 위 touchstart 막기로 애초에 안 빼앗기면 이 길은 안 탐
     //   밭의 끌기·코르크, 상세의 돌리기는 그대로 놓음: 빼앗긴 뒤엔 손가락 움직임 신호가 안 와서 계속 잡고 있어도 의미가 없음
     const DETACHED_MAX_MS = 4000;          // 장미는 1초면 꽉 차서 나홀로나무(8초)보다 짧게
     let detached = false, detachedTimer = null;
@@ -1121,14 +1132,18 @@
       const pressingFlower = active && !active.cork && mode !== 'list' && active.mode === 'tap';
       if (!pressingFlower) { release(e); return; }
       detached = true;
-      detachedTimer = setTimeout(endDetached, DETACHED_MAX_MS);
+      const startedAt = performance.now();
+      detachedTimer = setInterval(() => {                 // 0.1초마다: 꽉 찼거나 너무 오래됐으면 놓음
+        const full = active && active.blob && (active.blob.charge || 0) >= 1;
+        if (full || performance.now() - startedAt > DETACHED_MAX_MS) endDetached();
+      }, 100);
       addEventListener('pointerup', endDetached, true);
       addEventListener('touchend', endDetached, true);
     }
     function endDetached() {
       if (!detached) return;
       detached = false;
-      clearTimeout(detachedTimer);
+      clearInterval(detachedTimer);
       removeEventListener('pointerup', endDetached, true);
       removeEventListener('touchend', endDetached, true);
       release({ type: 'pointerup' });      // 진짜 손 뗌처럼 놓음 ('퐁' + 향기)
