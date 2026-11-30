@@ -125,6 +125,9 @@
   #stage { position: fixed; inset: 0; }
   /* 길게 눌러도 글자 선택·확대·메뉴가 뜨지 않게 (블롭을 꾹 누르는 화면이라서). TMI 설명 글은 선택 가능 */
   body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  /* 2026-11-30: 네이버 앱(아이폰)에서 꽃 가장자리를 길게 누르면 그림판 일부가 그림 조각처럼 선택되고 Copy·Look Up 메뉴가 뜸
+     → 바깥 껍데기(html)와 그림판(canvas)에도 직접 걸어 둠 (body에만 걸면 그림판은 '그림'으로 따로 잡힐 수 있음) */
+  html, #stage, #stage canvas { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #info, #find-input { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
   #stage canvas { display: block; }
   .blob-label {
@@ -318,6 +321,16 @@
     detailTried.add(name);
     updateDetailHint();
   }
+
+  // 안전장치 (2026-11-30): 그래도 선택이 생기면, TMI 설명 글·찾기 칸이 아닌 곳의 선택은 바로 지움 → Copy·Look Up 메뉴가 안 남음
+  document.addEventListener('selectionchange', () => {
+    const selection = document.getSelection();
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return;
+    if (document.activeElement && document.activeElement.matches('input, textarea')) return;   // 찾기 칸에서 글자 고르는 중
+    const where = selection.anchorNode && (selection.anchorNode.nodeType === 1 ? selection.anchorNode : selection.anchorNode.parentElement);
+    if (where && where.closest('#info, #find-input')) return;   // 설명 글 복사는 그대로 되게
+    selection.removeAllRanges();
+  });
 
   const scene = createSquishyScene(document.getElementById('stage'), items, {
     onOpen: index => { tryAction('tap'); openDetail(index, 0, 'push'); }, // 목록에서 꽃을 톡 누르면
