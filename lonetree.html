@@ -32,6 +32,9 @@
   header { top: max(13px, env(safe-area-inset-top)); padding: 4px 15px; }
   h1 { margin: 29px 0 1px; font: 700 clamp(35px, 9vw, 50px)/1.08 Gaegu, system-ui, sans-serif; letter-spacing: -.07em; }
   p { margin: 0; }
+  /* 이름표 아래 나무 안내 (2026-11-30): 장미광장 밭 안내처럼 작은 흐린 글씨, 나무를 한 번 누르면 스르르 사라짐 */
+  .tree-hint { font-size: 13px; color: #6b8270; transition: opacity .4s; pointer-events: none; }
+  .tree-hint-done .tree-hint { opacity: 0; }   /* <html>에 붙임: <head>에서 미리 붙일 수 있게 */
   .back {
     /* top 10px: 머리 줄 높이를 정함. 가운데 = 10 + 44 ÷ 2 = 32px, TMI 버튼도 이 줄에 맞춤 */
     position: absolute; left: 12px; top: 10px; display: inline-grid; place-content: center;
@@ -94,6 +97,32 @@
     .controls { bottom: max(16px, env(safe-area-inset-bottom)); }
   }
 </style>
+<script>
+  // ----- 이름표 아래 나무 안내 (2026-11-30) -----
+  //   화면을 그리기 전에(<head>에서) 숨길지 정해야, 이미 누른 사람에게 안내가 잠깐 보였다 사라지는 게 안 보임
+  //   나무를 한 번 누르면 사라짐. 이 탭에서 한 번 눌렀으면 지도에 갔다 다시 와도 안 띄움(sessionStorage = 탭을 닫으면 지워지는 기억).
+  //   단, 새로고침으로 열렸으면 기억을 지우고 다시 보여 줌 (performance의 navigation type이 'reload')
+  const TREE_HINT_KEY = 'lonetree-hint-done';
+  function rememberTreeHint(value) {
+    try {                                   // 비공개 모드 등 저장이 막힌 브라우저에서도 페이지는 멈추지 않게
+      if (value) sessionStorage.setItem(TREE_HINT_KEY, '1');
+      else sessionStorage.removeItem(TREE_HINT_KEY);
+    } catch {}
+  }
+  function treeHintRemembered() {
+    try { return sessionStorage.getItem(TREE_HINT_KEY) === '1'; } catch { return false; }
+  }
+  //   컴퓨터 카드 모드에서는 이 페이지가 카드(iframe) 안에 있어서, 새로고침해도 안쪽은 'reload'가 아니라 'navigate'로 나옴
+  //   → 바깥 창(top)의 기록을 봄. 카드 안 링크는 바깥 창을 새로 여는 방식(js/cardFrame.js)이라 바깥 기록이 곧 이 페이지를 연 방식
+  function navigationType() {
+    let source = window;
+    try { if (window.top !== window) source = window.top; } catch {}   // 다른 사이트에 끼워졌으면 그냥 자기 기록
+    try { return source.performance.getEntriesByType('navigation')[0]?.type; } catch { return undefined; }
+  }
+  const openedByReload = navigationType() === 'reload';
+  if (openedByReload) rememberTreeHint(false);
+  if (treeHintRemembered()) document.documentElement.classList.add('tree-hint-done');
+</script>
 </head>
 <body>
 <main class="scene">
@@ -178,6 +207,7 @@
       </svg>
     </button>
     <h1>나홀로나무</h1>
+    <p class="tree-hint" id="tree-hint">나무를 눌러봐요</p>
   </header>
   <div class="controls">
     <p class="prompt" id="wind-status" role="status">마이크를 누르고</p>
@@ -856,10 +886,9 @@ const earphoneNote = document.getElementById('earphone-note');
 //   휴대폰 설정에서 이 앱(사파리·크롬·네이버 등)의 마이크가 꺼져 있으면 허락 창조차 뜨지 않고 바로 실패하기 때문
 const earphoneText = earphoneNote.textContent;
 const micSettingsText = '(설정 → 이 앱 → 마이크를 켜고, 다시 눌러줘요..!)';
-// 마이크가 아예 없는 기기(마이크 없는 사무용 데스크톱 등)는 설정을 켜도 소용없으므로 나무 누르기로 이끈다 (2026-11-29)
-//   브라우저는 이때 오류 이름을 'NotFoundError'로 준다
+// 마이크가 아예 없는 기기(마이크 없는 사무용 데스크톱 등)는 설정을 켜도 소용없으므로 설정 안내를 띄우지 않는다 (2026-11-29)
+//   브라우저는 이때 오류 이름을 'NotFoundError'로 준다. 나무 누르기 안내는 이름표 아래 tree-hint가 맡음 (2026-11-30)
 const noMicText = '마이크가 없는 기기예요..';
-const noMicTouchText = '( 대신 나무를 눌러봐요 ! )';
 let voiceStart = null, lastVoice = 0;
 function showWindStatus(text) {
   if (windStatus.textContent !== text) windStatus.textContent = text;
@@ -882,13 +911,13 @@ function micLog(text) {
 
 const instructions = {
   off: '마이크를 누르고',
-  permission: '사용하게 해줘요..!!',
-  authorized: '이제 마이크를 꾹 누르고,',
-  ready: '마이크를 꾹 눌러',
+  permission: "'허용'을 눌러줘요..!!",
+  authorized: '이제 마이크를 꾹 누른 채로',
+  ready: '마이크를 꾹 누른 채로',
   starting: '마이크 여는 중…',
   calibrating: '누른 채 2초만 조용히 기다려줘요..',
   calibratingLastSecond: '누른 채 1초만 조용히 기다려줘요..',
-  listening: '후~ 불거나 말을 걸어봐요!',
+  listening: '마이크에 가까이 대고 후~ 불거나 말을 걸어봐요!',
   ended: '마이크가 끊겼어요...',
   unavailable: '마이크를 켤 수 없어요...',
   error: '마이크를 켤 수 없어요...',
@@ -904,8 +933,8 @@ const input = createLonetreeMic({
     micButton.setAttribute('aria-pressed', String(running));
     const noMic = state === 'error' && error?.name === 'NotFoundError';
     showWindStatus(noMic ? noMicText : instructions[state]);
-    if (state === 'error' || state === 'unavailable') {
-      earphoneNote.textContent = noMic ? noMicTouchText : micSettingsText;
+    if ((state === 'error' || state === 'unavailable') && !noMic) {
+      earphoneNote.textContent = micSettingsText;
       delete earphoneNote.dataset.seen;          // 이어폰 안내를 이미 숨겼더라도 설정 안내는 보이게
     } else if (earphoneNote.textContent !== earphoneText) {
       earphoneNote.textContent = earphoneText;   // 다시 시도해서 마이크가 켜지면 원래 안내로
@@ -947,6 +976,13 @@ const input = createLonetreeMic({
     }
   },
 });
+// ----- 이름표 아래 나무 안내: 숨길지는 <head>에서 미리 정함 (아래는 나무를 눌렀을 때) -----
+function treeTouched() {
+  if (document.documentElement.classList.contains('tree-hint-done')) return;
+  document.documentElement.classList.add('tree-hint-done');
+  rememberTreeHint(true);
+}
+
 const touchCanvas = document.getElementById('tree');
 let treePointer = null, treeKey = null;
 touchCanvas.addEventListener('pointerdown', event => {
@@ -954,7 +990,9 @@ touchCanvas.addEventListener('pointerdown', event => {
       || !treeMotion.pressAt?.(event.clientX, event.clientY)) return;
   event.preventDefault();
   treePointer = event.pointerId;
-  touchCanvas.setPointerCapture(treePointer);
+  treeTouched();
+  // 손가락을 나무에 붙잡아 둠. 일부 브라우저에서 실패해도 나무 반응은 계속되게 (마이크 버튼과 같은 처리, 2026-11-30)
+  try { touchCanvas.setPointerCapture(treePointer); } catch (error) { micLog('나무 붙잡기 실패: ' + error.name); }
 });
 function finishTreePointer(event) {
   if (event.pointerId !== treePointer) return;
@@ -976,6 +1014,7 @@ touchCanvas.addEventListener('keydown', event => {
   const bounds = touchCanvas.getBoundingClientRect();
   if (treeMotion.pressAt?.(bounds.left + bounds.width / 2, bounds.top + bounds.height * .45)) {
     treeKey = event.key;
+    treeTouched();
   }
 });
 touchCanvas.addEventListener('keyup', event => {

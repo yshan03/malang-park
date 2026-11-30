@@ -360,7 +360,12 @@
     function rustle() {
       if (!session?.analyser || session.context.state !== 'running' || performance.now() < session.ignoreUntil) return 0;
       const context = session.context;
-      const duration = .18 + (Math.random() ** 2.6) * 2.82;
+      // 대답 길이 (2026-11-30): 보통은 0.18~3초. 거듭제곱(1.4)이 클수록 짧은 쪽으로 쏠림 (예전 2.6 → 긴 대답이 드물었음)
+      //   가끔(10번에 1번쯤) 4.5~5.5초짜리 아주 긴 대답 → 나무가 수다를 떠는 느낌
+      const LONG_REPLY_CHANCE = .1;
+      const duration = Math.random() < LONG_REPLY_CHANCE
+        ? 4.5 + Math.random()
+        : .18 + (Math.random() ** 1.4) * 2.82;
       playRustle(context, duration);
 
       // 스피커에서 나온 바스락 소리와 잔향에는 마이크가 반응하지 않는다.
