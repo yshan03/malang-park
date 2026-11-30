@@ -64,6 +64,7 @@
   const POP_SIDE = 2.4;                     // 좌우로 흩어지는 속도 (최대)
   const THROW_SPEED = 900;                 // 놓기 직전 손이 이보다 빠르면(px/초) '던졌다'로 봄 — 단계별 안내 문구용
   const PRESS_HINT_CHARGE = 0.5;          // 상세: 이만큼(0~1, 1 = 1초) 모으고 떼야 '꾹 눌러 봤다'로 셈 (0.5 = 0.5초, 빛이 절반쯤 차서 '팡'이 보임)
+  const TURN_HINT_ANGLE = Math.PI / 4;   // 상세에서 꽃을 이만큼(45°) 넘게 돌려야 '돌려 봤다'로 침 (2026-11-30)
   const IDLE_TURN = 0.1;                   // 상세: 가만히 있을 때 줄기축으로 도는 빠르기 (1초에 라디안, 2026-11-18 사용자 결정값)
   const IDLE_SPIN_MIN = 0.002;             // 상세: 손으로 돌린 관성이 이보다 작아지면(한 프레임에 라디안) 가만히 돌기로 넘어감
   const CORK_HOP_SECONDS = 3.2;             // 코르크 손짓 한 바퀴 시간 (🤓 버튼과 같은 박자)
@@ -979,6 +980,9 @@
           if (hit && hit.blob === b && hit.part === 'head' && active.part === 'head') setPressPoint(b, hit.point); // 누른 채 미끄러지면 자국도 따라감
         } else {
           rotateBy(b, dx * 0.012, dy * 0.012);
+          // 이번에 잡고 돌린 각도를 모아 둠 → 45° 넘게 돌렸으면 "돌려 봤다" (살짝 밀린 건 안 셈) — 상세 안내 문구용 (2026-11-30)
+          active.turned = (active.turned || 0) + Math.hypot(dx, dy) * 0.012;
+          if (!active.toldTurn && active.turned > TURN_HINT_ANGLE) { active.toldTurn = true; tell('turn'); }
           const now = performance.now(), dt = Math.max(1, now - active.lastT);
           b.spin.set(dx * 0.012 / dt * 16, dy * 0.012 / dt * 16);
           active.lastT = now;

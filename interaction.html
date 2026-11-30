@@ -293,9 +293,10 @@
   //   밭과 같은 방식: 늘 "아직 안 해 본 것 중 맨 앞 단계"를 보여 주고, 다 해 보면 사라짐. 꽃을 넘겨도(‹ ›) 이어짐
   //   ① 꾹 누르기(0.5초 이상 눌렀다 떼야 셈, 톡은 안 셈) → ② 줄기 건드리기 → ③ 🤓 열기 → 끝
   //   돌리기·‹ ›·← 는 문구로 알리지 않음 (돌리기는 손이 가면 저절로 알게 되고, 나머지는 버튼이 보임)
-  const DETAIL_STEPS = ['press', 'stem', 'tmi'];
+  const DETAIL_STEPS = ['press', 'turn', 'stem', 'tmi'];   // 2026-11-30: 꾹 누르기 다음에 돌리기 추가
   const DETAIL_TEXT = {
     press: '꽃을 꾹~ 눌렀다 떼봐요',
+    turn: '꽃을 잡고 빙글 돌려봐요',
     stem: '줄기를 톡톡 건드려봐요',
     tmi: '🤓 을 눌러봐요',
   };
@@ -321,7 +322,7 @@
   const scene = createSquishyScene(document.getElementById('stage'), items, {
     onOpen: index => { tryAction('tap'); openDetail(index, 0, 'push'); }, // 목록에서 꽃을 톡 누르면
     onAction: name => {                                                   // squishy.js가 "방금 이걸 했다"고 알려 줌
-      if (DETAIL_STEPS.includes(name)) tryDetail(name);                   //   상세: 꾹 누르기·줄기
+      if (DETAIL_STEPS.includes(name)) tryDetail(name);                   //   상세: 꾹 누르기·돌리기·줄기
       else tryAction(name);                                               //   밭: 굴리기·던지기·코르크
     }
   });
