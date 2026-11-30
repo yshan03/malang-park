@@ -64,6 +64,7 @@
   const POP_SIDE = 2.4;                     // 좌우로 흩어지는 속도 (최대)
   const THROW_SPEED = 900;                 // 놓기 직전 손이 이보다 빠르면(px/초) '던졌다'로 봄 — 단계별 안내 문구용
   const PRESS_HINT_CHARGE = 0.5;          // 상세: 이만큼(0~1, 1 = 1초) 모으고 떼야 '꾹 눌러 봤다'로 셈 (0.5 = 0.5초, 빛이 절반쯤 차서 '팡'이 보임)
+  const PRESS_MARGIN_PX = 20;             // 상세: 꽃송이 가장자리에서 이만큼(px) 바깥을 눌러도 꽃을 누른 걸로 침 (2026-11-30, 손가락에 덜 가리게)
   const TURN_HINT_ANGLE = Math.PI / 4;   // 상세에서 꽃을 이만큼(45°) 넘게 돌려야 '돌려 봤다'로 침 (2026-11-30)
   const IDLE_TURN = 0.1;                   // 상세: 가만히 있을 때 줄기축으로 도는 빠르기 (1초에 라디안, 2026-11-18 사용자 결정값)
   const IDLE_SPIN_MIN = 0.002;             // 상세: 손으로 돌린 관성이 이보다 작아지면(한 프레임에 라디안) 가만히 돌기로 넘어감
@@ -887,11 +888,27 @@
     }
     // 상세: 가운데 장미의 어디를 눌렀는지 (3D 광선으로 찾기) — part: 'head' 꽃송이 / 'stem' 줄기·잎
     function detailHit(e) {
-      toWorld(e);
-      ray.setFromCamera(ndc, camera);
       const b = blobs[selected];
-      const hit = ray.intersectObject(b.mesh, true)[0];
-      return hit ? { blob: b, point: hit.point, part: hit.object === b.head ? 'head' : 'stem' } : null;
+      const hitAt = (x, y) => {                     // 화면의 (x, y)에서 꽃 쪽으로 직선을 쏴 처음 부딪힌 곳
+        toWorld({ clientX: x, clientY: y });
+        ray.setFromCamera(ndc, camera);
+        return ray.intersectObject(b.mesh, true)[0];
+      };
+      const hit = hitAt(e.clientX, e.clientY);
+      if (hit) return { blob: b, point: hit.point, part: hit.object === b.head ? 'head' : 'stem' };
+      // 빗나갔으면: 손가락 둘레 PRESS_MARGIN_PX 안에 꽃송이가 있는지 가까운 원부터 8방향으로 더 쏴 봄 (2026-11-30)
+      //   꽃 가장자리 바로 바깥을 눌러도 꽃으로 쳐 줌 → 손가락이 꽃을 덜 가린 채로 가장자리가 들어가는 게 보임
+      //   (꽃송이만 넓힘. 줄기는 지금처럼 정확히 눌러야 함)
+      for (const radius of [PRESS_MARGIN_PX / 2, PRESS_MARGIN_PX]) {
+        let best = null;
+        for (let k = 0; k < 8; k++) {
+          const angle = k / 8 * Math.PI * 2;
+          const near = hitAt(e.clientX + Math.cos(angle) * radius, e.clientY + Math.sin(angle) * radius);
+          if (near && near.object === b.head && (!best || near.distance < best.distance)) best = near;
+        }
+        if (best) return { blob: b, point: best.point, part: 'head' };
+      }
+      return null;
     }
     function setPressPoint(blob, worldPoint) {
       blob.pressPoint.copy(blob.head.worldToLocal(worldPoint.clone())).normalize();
