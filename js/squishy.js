@@ -74,8 +74,8 @@
   // 상세에서 손가락으로 꾹 누를 때 (2026-12-01): 손가락을 눕히면 닿는 면이 넓어 가만히 있어도 위치가 조금씩 미끄러짐
   //   → 6px 넘으면 '돌리기'로 바뀌며 모으던 향기가 끊겼음. 손가락이면 기준을 넓히고, 이미 모으는 중이면 더 넓힘
   //   (돌리려는 사람은 보통 누르자마자 밀어서 12px 안에 넘김. 마우스는 그대로 6px)
-  const TOUCH_TAP_PX = 12;          // 손가락: 이만큼 움직이면 돌리기
-  const TOUCH_HOLD_PX = 28;         // 손가락으로 TOUCH_HOLD_SEC 넘게 누르고 있으면: 이만큼까지는 계속 누르기
+  const TOUCH_TAP_PX = 24;          // 손가락: 이만큼 움직이면 돌리기 (12-01 폰 확인: 12px로도 끊김 → 손가락이 닿으며 자리 잡을 때 많이 미끄러짐 → 24)
+  const TOUCH_HOLD_PX = 40;         // 손가락으로 TOUCH_HOLD_SEC 넘게 누르고 있으면: 이만큼까지는 계속 누르기 (28 → 40)
   const TOUCH_HOLD_SEC = 0.25;
   const DRAG_THRESHOLD = 6;// 이만큼(px) 움직이면 '누르기'가 아니라 '끌기'
   const MOVE_SPEED = 7;    // 모드 전환 때 움직이는 빠르기
@@ -899,6 +899,23 @@
       const heldSec = (performance.now() - a.downT) / 1000;
       return heldSec > TOUCH_HOLD_SEC ? TOUCH_HOLD_PX : TOUCH_TAP_PX;
     }
+    // ----- ?pressdebug: 상세 누르기가 왜 끊겼는지 화면 아래에 최근 기록을 보여 줌 (2026-12-01) -----
+    //   폰에서만 생기는 문제라 이 컴퓨터에서 재현 불가 → 폰 화면에 남겨 스크린샷으로 확인 (나홀로나무 ?micdebug와 같은 방식)
+    const pressDebugOn = new URLSearchParams(location.search).has('pressdebug');
+    const pressDebugLines = [];
+    let pressDebugEl = null;
+    function pressLog(text) {
+      if (!pressDebugOn) return;
+      if (!pressDebugEl) {
+        pressDebugEl = document.createElement('pre');
+        pressDebugEl.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:99;margin:0;padding:6px 8px;'
+          + 'font:11px/1.4 monospace;white-space:pre-wrap;background:#000a;color:#fff;border-radius:8px;pointer-events:none;';
+        document.body.appendChild(pressDebugEl);
+      }
+      pressDebugLines.push(text);
+      while (pressDebugLines.length > 8) pressDebugLines.shift();   // 최근 8줄만
+      pressDebugEl.textContent = pressDebugLines.join('\n');
+    }
     function detailHit(e) {
       const b = blobs[selected];
       const hitAt = (x, y) => {                     // 화면의 (x, y)에서 꽃 쪽으로 직선을 쏴 처음 부딪힌 곳
@@ -960,7 +977,8 @@
       } else {
         const hit = detailHit(e);
         if (!hit) return;
-        active = { ...base, blob: hit.blob, part: hit.part };
+        active = { ...base, blob: hit.blob, part: hit.part, maxMoved: 0 };
+        pressLog('누름 ' + e.pointerType + ' · ' + hit.part);
         hit.blob.spin.set(0, 0);
         hit.blob.settle = false;
         if (hit.part === 'head') {                 // 꽃송이: 쏙 들어감 + 향기 모으기 시작
@@ -996,7 +1014,10 @@
       }
       if (active.cork) { moveCork(e); return; }
       const moved = Math.hypot(e.clientX - active.startX, e.clientY - active.startY);
+      if (active.mode === 'tap' && mode !== 'list') active.maxMoved = Math.max(active.maxMoved || 0, moved);
       if (active.mode === 'tap' && moved > tapLimit(active)) {
+        if (mode !== 'list') pressLog('→ 돌리기로 바뀜: ' + Math.round(moved) + 'px / 기준 ' + tapLimit(active)
+          + 'px, ' + ((performance.now() - active.downT) / 1000).toFixed(2) + '초');
         active.mode = 'drag';
         if (active.blob) { active.blob.pressTarget = 0; active.blob.charge = 0; if (mode === 'list') { active.blob.held = true; wake(active.blob); } } // 돌리기로 바뀌면 모으던 향기는 취소
       }
@@ -1117,6 +1138,10 @@
     }
     function release(e) {
       if (!active) return;
+      if (mode !== 'list' && !active.cork && active.blob) {
+        pressLog('뗌 (' + e.type + ') · ' + active.mode + ' · 최대 ' + Math.round(active.maxMoved || 0) + 'px · 모음 '
+          + Math.round((active.blob.charge || 0) * 100) + '%');
+      }
       if (active.cork) {                                    // 코르크를 놓음: 들고 있었으면 떨어짐, 꽂혀 있으면 제자리로
         if (cork.state === 'held') cork.state = 'free';
         cork.grabbed = false;
@@ -1161,6 +1186,7 @@
     function cancelled(e) {
       const pressingFlower = active && !active.cork && mode !== 'list' && active.mode === 'tap';
       if (!pressingFlower) { release(e); return; }
+      pressLog('터치 빼앗김 (pointercancel) → 계속 누르는 중');
       detached = true;
       const startedAt = performance.now();
       detachedTimer = setInterval(() => {                 // 0.1초마다: 꽉 찼거나 너무 오래됐으면 놓음
