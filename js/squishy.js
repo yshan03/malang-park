@@ -71,6 +71,12 @@
   const CORK_HOP_SECONDS = 3.2;             // 코르크 손짓 한 바퀴 시간 (🤓 버튼과 같은 박자)
   const MAX_RADIUS = 1.15; // 공이 적을 때 너무 커지지 않게
   // ----- 조작 -----
+  // 상세에서 손가락으로 꾹 누를 때 (2026-12-01): 손가락을 눕히면 닿는 면이 넓어 가만히 있어도 위치가 조금씩 미끄러짐
+  //   → 6px 넘으면 '돌리기'로 바뀌며 모으던 향기가 끊겼음. 손가락이면 기준을 넓히고, 이미 모으는 중이면 더 넓힘
+  //   (돌리려는 사람은 보통 누르자마자 밀어서 12px 안에 넘김. 마우스는 그대로 6px)
+  const TOUCH_TAP_PX = 12;          // 손가락: 이만큼 움직이면 돌리기
+  const TOUCH_HOLD_PX = 28;         // 손가락으로 TOUCH_HOLD_SEC 넘게 누르고 있으면: 이만큼까지는 계속 누르기
+  const TOUCH_HOLD_SEC = 0.25;
   const DRAG_THRESHOLD = 6;// 이만큼(px) 움직이면 '누르기'가 아니라 '끌기'
   const MOVE_SPEED = 7;    // 모드 전환 때 움직이는 빠르기
   // ----- 줄기 -----
@@ -887,6 +893,12 @@
       return best;
     }
     // 상세: 가운데 장미의 어디를 눌렀는지 (3D 광선으로 찾기) — part: 'head' 꽃송이 / 'stem' 줄기·잎
+    // 누르기 → 끌기(돌리기)로 바뀌는 움직임 기준(px). 밭(목록)과 마우스는 예전 그대로 DRAG_THRESHOLD
+    function tapLimit(a) {
+      if (mode === 'list' || !a.touch) return DRAG_THRESHOLD;
+      const heldSec = (performance.now() - a.downT) / 1000;
+      return heldSec > TOUCH_HOLD_SEC ? TOUCH_HOLD_PX : TOUCH_TAP_PX;
+    }
     function detailHit(e) {
       const b = blobs[selected];
       const hitAt = (x, y) => {                     // 화면의 (x, y)에서 꽃 쪽으로 직선을 쏴 처음 부딪힌 곳
@@ -930,7 +942,8 @@
     canvas.addEventListener('pointerdown', e => {
       if (detached) endDetached();                        // 빼앗긴 이전 누름이 남아 있으면 먼저 놓고 새로 시작
       try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 일부 환경에서 실패해도 진행 */ }
-      const base = { startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, mode: 'tap', lastT: performance.now() };
+      const base = { startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, mode: 'tap', lastT: performance.now(),
+                     downT: performance.now(), touch: e.pointerType === 'touch' };   // 누른 시각·손가락인지 (상세 누르기 판정용)
       if (mode === 'list') {
         const w0 = toWorld(e);
         if (corkHit(w0)) {                                  // 코르크를 잡음 (꽃보다 먼저 봄)
@@ -983,7 +996,7 @@
       }
       if (active.cork) { moveCork(e); return; }
       const moved = Math.hypot(e.clientX - active.startX, e.clientY - active.startY);
-      if (active.mode === 'tap' && moved > DRAG_THRESHOLD) {
+      if (active.mode === 'tap' && moved > tapLimit(active)) {
         active.mode = 'drag';
         if (active.blob) { active.blob.pressTarget = 0; active.blob.charge = 0; if (mode === 'list') { active.blob.held = true; wake(active.blob); } } // 돌리기로 바뀌면 모으던 향기는 취소
       }
